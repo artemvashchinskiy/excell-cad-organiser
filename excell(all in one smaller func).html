@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>HTML "Excel" + AutoCAD-like Panels (Demo)</title>
+<style>
+  :root{
+    --bg:#0f1724; --panel:#0b1220; --muted:#94a3b8; --accent:#22c55e; --glass: rgba(255,255,255,0.04);
+    --toolbar-w:56px; --panel-w:260px;
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  }
+  html,body{height:100%; margin:0; font-family:var(--font-sans); background:linear-gradient(180deg,#071024,#071026); color:#e6eef8;}
+  .app {display:grid; grid-template-columns var(--toolbar-w) calc(100% - var(--toolbar-w) - var(--panel-w)) var(--panel-w); grid-template-rows:56px 1fr; gap:12px; height:100vh; padding:12px;}
+  header {grid-column:2 / span 1; grid-row:1; display:flex; align-items:center; gap:12px; background:var(--panel); border-radius:8px; padding:6px 12px; min-width:0;}
+  .brand{font-weight:700; letter-spacing:0.6px;}
+  .controls {margin-left:auto; display:flex; gap:8px; align-items:center;}
+  button, input[type="button"]{background:transparent; border:1px solid rgba(255,255,255,0.05); color:var(--muted); padding:6px 8px; border-radius:6px; cursor:pointer; font-size:13px;}
+  .left-toolbar{grid-column:1; grid-row:1 / span 2; background:var(--panel); border-radius:10px; padding:8px; display:flex; flex-direction:column; gap:8px; align-items:center; width:var(--toolbar-w);}
+  .panel-right{grid-column:3; grid-row:1 / span 2; background:var(--panel); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:12px; min-width:var(--panel-w); max-width:var(--panel-w); overflow:auto;}
+  main{grid-column:2; grid-row:2; display:flex; gap:10px; align-items:stretch; min-height:0;}
+  .sheet{flex: 0 0 420px; background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent); border-radius:8px; padding:8px; overflow:auto; min-width:200px; max-width:50%; box-shadow: 0 8px 20px rgba(0,0,0,0.6);}
+  table.sheet-grid{border-collapse:collapse; width:100%;}
+  table.sheet-grid td, table.sheet-grid th{border:1px solid rgba(255,255,255,0.03); min-width:80px; padding:6px; font-size:13px; color:#dbeafe; background:transparent;}
+  table.sheet-grid th{background:rgba(255,255,255,0.02); color:var(--muted); font-weight:600; text-align:left; position:sticky; top:0; z-index:2;}
+  .draw-area{flex:1; position:relative; border-radius:8px; background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.02)); overflow:hidden; display:flex; flex-direction:column; min-width:240px;}
+  .canvas-toolbar{display:flex; gap:8px; padding:8px; border-bottom:1px solid rgba(255,255,255,0.02); align-items:center;}
+  .workspace{flex:1; position:relative; display:block; overflow:hidden;}
+  svg#workspace-svg{width:100%; height:100%; touch-action: none; display:block;}
+  .toolbtn {width:40px; height:40px; border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:14px; color:var(--muted); border:1px solid rgba(255,255,255,0.03); background:var(--glass); cursor:pointer;}
+  .toolbtn.active{outline:2px solid rgba(34,197,94,0.18); color:var(--accent); border-color:rgba(34,197,94,0.14);}
+  .layer-item{display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px; border-radius:6px; background:rgba(255,255,255,0.01); border:1px solid rgba(255,255,255,0.02);}
+  .prop-row{display:flex; gap:8px; align-items:center;}
+  .muted{color:var(--muted); font-size:13px;}
+  input[type="text"], select, input[type="number"]{background:transparent; color:var(--muted); border:1px solid rgba(255,255,255,0.03); padding:6px; border-radius:6px; font-size:13px;}
+  .small {font-size:12px; color:var(--muted);}
+  .footer-hint{font-size:12px; color:var(--muted); margin-top:8px;}
+  .top-toggle{display:inline-flex; gap:6px; align-items:center; background:rgba(255,255,255,0.02); padding:6px; border-radius:6px;}
+  .hidden{display:none;}
+  /* selection style for svg shapes */
+  .selected { stroke: #22c55e !important; stroke-width:2 !important; filter: drop-shadow(0 0 6px rgba(34,197,94,0.18)); }
+  /* responsive */
+  @media (max-width:980px){
+    .app{grid-template-columns:56px 1fr 0px;}
+    .panel-right{display:none;}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="left-toolbar">
+    <div class="toolbtn" id="tool-select" title="Select (V)">⎈</div>
+    <div class="toolbtn" id="tool-line" title="Line (L)">／</div>
+    <div class="toolbtn" id="tool-rect" title="Rectangle (R)">▭</div>
+    <div class="toolbtn" id="tool-pan" title="Pan (Space)">✋</div>
+    <div style="flex:1"></div>
+    <div class="toolbtn" id="btn-zoom-in" title="Zoom in">＋</div>
+    <div class="toolbtn" id="btn-zoom-out" title="Zoom out">－</div>
+  </div>
+
+  <header>
+    <div class="brand">CAD-Sheet</div>
+    <div class="muted">— spreadsheet + drawing workspace</div>
+    <div class="controls">
+      <div class="top-toggle">
+        <label class="small" style="margin-right:6px">Snap</label>
+        <input id="snap-toggle" type="checkbox" checked />
+      </div>
+      <button id="export-csv">Export CSV</button>
+      <button id="export-svg">Export SVG</button>
+      <button id="clear-canvas">Clear</button>
+    </div>
+  </header>
+
+  <aside class="panel-right">
+    <h3 style="margin:0 0 6px 0">Layers</h3>
+    <div id="layers-list"></div>
+    <button id="add-layer">+ Add Layer</button>
+
+    <h3 style="margin-top:12px">Properties</h3>
+    <div>
+      <div class="prop-row"><label class="small">Stroke width</label><input id="prop-stroke-width" type="number" min="0.5" step="0.5" value="2" style="width:80px"></div>
+      <div class="prop-row" style="margin-top:8px"><label class="small">Stroke color</label><input id="prop-stroke-color" type="color" value="#22c55e"></div>
+      <div class="prop-row" style="margin-top:8px"><label class="small">Fill</label><input id="prop-fill" type="color" value="#00000000"></div>
+      <div class="footer-hint">Select a shape to edit its properties. Layers control visibility.</div>
+    </div>
+
+    <h3 style="margin-top:12px">Info</h3>
+    <div class="muted small">Tips:
+      <ul>
+        <li>Use the tools at left (Select, Line, Rect, Pan)</li>
+        <li>Snap aligns to spreadsheet cells</li>
+        <li>Drag selected shapes to move; Delete to remove</li>
+      </ul>
+    </div>
+  </aside>
+
+  <main>
+    <div class="sheet" id="sheet-wrap">
+      <table class="sheet-grid" id="sheet-table" tabindex="0" aria-label="Spreadsheet">
+        <!-- generated by JS -->
+      </table>
+    </div>
+
+    <div class="draw-area">
+      <div class="canvas-toolbar">
+        <div class="muted small">Workspace</div>
+        <div style="margin-left:8px" class="muted small">Zoom: <span id="zoom-level">100%</span></div>
+        <div style="margin-left:auto" class="muted small">Pan/Zoom: mouse wheel + drag</div>
+      </div>
+      <div class="workspace" id="workspace">
+        <svg id="workspace-svg" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <pattern id="grid-pattern" width="40" height="40" patternUnits="userSpaceOnUse">
+              <rect width="40" height="40" fill="transparent"></rect>
+              <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(255,255,255,0.02)" stroke-width="1"/>
+            </pattern>
+          </defs>
+          <rect id="bg" width="100%" height="100%" fill="url(#grid-pattern)"></rect>
+          <g id="layers-root"></g>
+        </svg>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+/* ---------------------------
+   Small CAD-like drawing + sheet
+   --------------------------- */
+
+// --- sheet (spreadsheet) implementation ---
+const rows = 24, cols = 8; // modest defaults
+const sheetTable = document.getElementById('sheet-table');
+
+function createSheet(){
+  sheetTable.innerHTML = '';
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  const corner = document.createElement('th'); corner.textContent = '';
+  headRow.appendChild(corner);
+  for(let c=0;c<cols;c++){
+    const th = document.createElement('th'); th.textContent = String.fromCharCode(65+c);
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  sheetTable.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for(let r=1;r<=rows;r++){
+    const tr = document.createElement('tr');
+    const th = document.createElement('th'); th.textContent = r;
+    tr.appendChild(th);
+    for(let c=0;c<cols;c++){
+      const td = document.createElement('td');
+      td.contentEditable = true;
+      td.dataset.r = r; td.dataset.c = c;
+      td.addEventListener('focus', ()=> td.classList.add('editing'));
+      td.addEventListener('blur', ()=> td.classList.remove('editing'));
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  sheetTable.appendChild(tbody);
+}
+createSheet();
+
+// export CSV
+document.getElementById('export-csv').addEventListener('click',()=>{
+  const rowsArr = [];
+  const trows = sheetTable.querySelectorAll('tbody tr');
+  trows.forEach(tr=>{
+    const values = Array.from(tr.querySelectorAll('td')).map(td=>{
+      const v = td.textContent.replace(/"/g,'""');
+      return `"${v}"`;
+    });
+    rowsArr.push(values.join(','));
+  });
+  const blob = new Blob([rowsArr.join('\n')], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=url; a.download='sheet.csv'; a.click();
+  URL.revokeObjectURL(url);
+});
+
+// utility: get nearest cell center coordinates (for snapping)
+function getCellSnapXY(clientX, clientY){
+  const wrap = document.getElementById('sheet-wrap');
+  const rect = wrap.getBoundingClientRect();
+  // clamp within sheet
+  const xRel = Math.max(0, clientX - rect.left);
+  const yRel = Math.max(0, clientY - rect.top);
+  // compute approximate column width and row height based on visible table
+  const cell = sheetTable.querySelector('td');
+  if(!cell) return null;
+  const cellRect = cell.getBoundingClientRect();
+  const cw = cellRect.width;
+  const ch = cellRect.height;
+  // compute grid offset
+  const col = Math.floor(xRel / cw);
+  const row = Math.floor(yRel / ch);
+  const cx = rect.left + col * cw + cw/2;
+  const cy = rect.top + row * ch + ch/2;
+  // convert to workspace coordinates later
+  return {cx, cy, col, row};
+}
+
+/* --- drawing workspace --- */
+const svg = document.getElementById('workspace-svg');
+const layersRoot = document.getElementById('layers-root');
+let viewBox = {x:0,y:0,w:1000,h:600}; // svg viewbox
+svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+
+let zoom = 1;
+const zoomLevelLabel = document.getElementById('zoom-level');
+
+function updateZoomLabel(){ zoomLevelLabel.textContent = `${Math.round(zoom*100)}%`; }
+updateZoomLabel();
+
+function screenToSvg(x,y){
+  const pt = svg.createSVGPoint();
+  pt.x = x; pt.y = y;
+  const ctm = svg.getScreenCTM().inverse();
+  const svgP = pt.matrixTransform(ctm);
+  return {x:svgP.x, y:svgP.y};
+}
+
+// basic pan/zoom via wheel + drag
+let isPanning = false, panStart = null;
+svg.addEventListener('wheel', (e)=>{
+  e.preventDefault();
+  const scaleFactor = e.deltaY < 0 ? 1.1 : 0.9;
+  const mouse = screenToSvg(e.clientX, e.clientY);
+  // zoom about mouse
+  zoom = Math.max(0.1, Math.min(8, zoom * scaleFactor));
+  viewBox.w = 1000/zoom;
+  viewBox.h = 600/zoom;
+  // center so that mouse stays at same content
+  viewBox.x = mouse.x - (e.clientX - svg.getBoundingClientRect().left) * (viewBox.w / svg.clientWidth);
+  viewBox.y = mouse.y - (e.clientY - svg.getBoundingClientRect().top) * (viewBox.h / svg.clientHeight);
+  svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+  updateZoomLabel();
+}, {passive:false});
+
+svg.addEventListener('mousedown', (e)=>{
+  if(activeTool === 'pan'){ isPanning = true; panStart = {x:e.clientX, y:e.clientY, vb:{...viewBox}}; svg.style.cursor='grabbing'; }
+});
+window.addEventListener('mousemove', (e)=>{
+  if(isPanning && panStart){
+    const dx = (e.clientX - panStart.x) * (panStart.vb.w / svg.clientWidth);
+    const dy = (e.clientY - panStart.y) * (panStart.vb.h / svg.clientHeight);
+    viewBox.x = panStart.vb.x - dx;
+    viewBox.y = panStart.vb.y - dy;
+    svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+  }
+});
+window.addEventListener('mouseup', ()=>{ isPanning=false; panStart=null; svg.style.cursor='default'; });
+
+document.getElementById('btn-zoom-in').addEventListener('click', ()=> { zoom = Math.min(8, zoom*1.15); viewBox.w = 1000/zoom; viewBox.h = 600/zoom; svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`); updateZoomLabel();});
+document.getElementById('btn-zoom-out').addEventListener('click', ()=> { zoom = Math.max(0.1, zoom/1.15); viewBox.w = 1000/zoom; viewBox.h = 600/zoom; svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`); updateZoomLabel();});
+
+// --- layer system ---
+let layers = [];
+function createLayer(name='Layer ' + (layers.length+1)){
+  const layer = {id: crypto.randomUUID(), name, visible:true, group: document.createElementNS('http://www.w3.org/2000/svg','g')};
+  layer.group.dataset.layerId = layer.id;
+  layers.push(layer);
+  layersRoot.appendChild(layer.group);
+  renderLayersPanel();
+  return layer;
+}
+createLayer('Default'); // default
+
+function renderLayersPanel(){
+  const container = document.getElementById('layers-list');
+  container.innerHTML = '';
+  layers.forEach((L, i)=>{
+    const div = document.createElement('div'); div.className='layer-item';
+    const left = document.createElement('div'); left.style.display='flex'; left.style.flexDirection='column';
+    const title = document.createElement('div'); title.textContent = L.name; title.style.fontWeight='600';
+    const small = document.createElement('div'); small.textContent = (L.visible ? 'visible' : 'hidden'); small.className='muted small';
+    left.appendChild(title); left.appendChild(small);
+    const right = document.createElement('div'); right.style.display='flex'; right.style.flexDirection='column'; right.style.alignItems='flex-end'; right.style.gap='6px';
+    const vis = document.createElement('input'); vis.type='checkbox'; vis.checked = L.visible;
+    vis.addEventListener('change', ()=>{ L.visible = vis.checked; L.group.style.display = L.visible ? 'inline' : 'none'; renderLayersPanel(); });
+    const del = document.createElement('button'); del.textContent='✕'; del.title='Delete layer';
+    del.addEventListener('click', ()=>{ if(layers.length>1){ L.group.remove(); layers = layers.filter(x=>x.id!==L.id); renderLayersPanel(); } else alert('Keep at least one layer.'); });
+    right.appendChild(vis); right.appendChild(del);
+    div.appendChild(left); div.appendChild(right);
+    container.appendChild(div);
+  });
+}
+document.getElementById('add-layer').addEventListener('click', ()=> createLayer());
+
+// --- tools ---
+let activeTool = 'select';
+const tools = ['select','line','rect','pan'];
+function setActiveTool(t){
+  activeTool = t;
+  document.querySelectorAll('.toolbtn').forEach(b=>b.classList.remove('active'));
+  if(t==='select') document.getElementById('tool-select').classList.add('active');
+  if(t==='line') document.getElementById('tool-line').classList.add('active');
+  if(t==='rect') document.getElementById('tool-rect').classList.add('active');
+  if(t==='pan') document.getElementById('tool-pan').classList.add('active');
+}
+setActiveTool('select');
+document.getElementById('tool-select').addEventListener('click', ()=> setActiveTool('select'));
+document.getElementById('tool-line').addEventListener('click', ()=> setActiveTool('line'));
+document.getElementById('tool-rect').addEventListener('click', ()=> setActiveTool('rect'));
+document.getElementById('tool-pan').addEventListener('click', ()=> setActiveTool('pan'));
+
+// keyboard shortcuts
+window.addEventListener('keydown', (e)=>{
+  if(e.key==='l') setActiveTool('line');
+  if(e.key==='r') setActiveTool('rect');
+  if(e.key==='v') setActiveTool('select');
+  if(e.key===' '){ e.preventDefault(); setActiveTool('pan'); }
+});
+
+// drawing interactions
+let drawing = false, startPt=null, currentEl = null;
+const snapToggle = document.getElementById('snap-toggle');
+
+svg.addEventListener('mousedown', (e)=>{
+  if(e.target.id === 'bg' || e.target === svg){
+    const pt = screenToSvg(e.clientX, e.clientY);
+    if(activeTool === 'line' || activeTool === 'rect'){
+      drawing = true; startPt = pt;
+      const layer = layers[layers.length-1]; // active top layer
+      if(activeTool === 'line'){
+        const line = document.createElementNS('http://www.w3.org/2000/svg','line');
+        line.setAttribute('x1', pt.x); line.setAttribute('y1', pt.y); line.setAttribute('x2', pt.x); line.setAttribute('y2', pt.y);
+        applyDefaultStyle(line);
+        layer.group.appendChild(line);
+        currentEl = line;
+      } else if(activeTool === 'rect'){
+        const rect = document.createElementNS('http://www.w3.org/2000/svg','rect');
+        rect.setAttribute('x', pt.x); rect.setAttribute('y', pt.y); rect.setAttribute('width',0); rect.setAttribute('height',0);
+        applyDefaultStyle(rect);
+        layer.group.appendChild(rect);
+        currentEl = rect;
+      }
+      clearSelection();
+      selectElement(currentEl);
+    } else if(activeTool === 'select'){
+      // clicking on empty space clears selection
+      clearSelection();
+    }
+  }
+});
+
+svg.addEventListener('mousemove', (e)=>{
+  if(drawing && currentEl && startPt){
+    const pt = screenToSvg(e.clientX, e.clientY);
+    if(activeTool === 'line'){
+      currentEl.setAttribute('x2', pt.x);
+      currentEl.setAttribute('y2', pt.y);
+    } else if(activeTool === 'rect'){
+      const x = Math.min(startPt.x, pt.x);
+      const y = Math.min(startPt.y, pt.y);
+      const w = Math.abs(pt.x - startPt.x);
+      const h = Math.abs(pt.y - startPt.y);
+      currentEl.setAttribute('x', x); currentEl.setAttribute('y', y);
+      currentEl.setAttribute('width', w); currentEl.setAttribute('height', h);
+    }
+  }
+});
+
+window.addEventListener('mouseup', (e)=>{
+  if(drawing){
+    drawing = false; startPt = null; currentEl = null;
+  }
+});
+
+// select & move shapes
+let selected = null, selOffset = null;
+svg.addEventListener('mousedown', (e)=>{
+  const target = e.target;
+  if(target === svg || target.id === 'bg') return;
+  if(target.closest && target.closest('#workspace-svg')){
+    if(activeTool === 'select'){
+      if(target === svg || target === document) return;
+      // find shape (line/rect) elements
+      const shape = target;
+      clearSelection();
+      selectElement(shape);
+      selOffset = {mx: e.clientX, my: e.clientY};
+    }
+  }
+});
+
+window.addEventListener('mousemove', (e)=>{
+  if(selected && activeTool === 'select' && selOffset){
+    // move selected
+    const dx = (e.clientX - selOffset.mx) * (viewBox.w / svg.clientWidth);
+    const dy = (e.clientY - selOffset.my) * (viewBox.h / svg.clientHeight);
+    selOffset.mx = e.clientX; selOffset.my = e.clientY;
+    moveElementBy(selected, dx, dy);
+  }
+});
+window.addEventListener('mouseup', ()=> selOffset = null);
+
+function moveElementBy(el, dx, dy){
+  if(el.tagName === 'line'){
+    el.setAttribute('x1', +el.getAttribute('x1') + dx);
+    el.setAttribute('y1', +el.getAttribute('y1') + dy);
+    el.setAttribute('x2', +el.getAttribute('x2') + dx);
+    el.setAttribute('y2', +el.getAttribute('y2') + dy);
+  } else if(el.tagName === 'rect'){
+    el.setAttribute('x', +el.getAttribute('x') + dx);
+    el.setAttribute('y', +el.getAttribute('y') + dy);
+  }
+  applySnapIfNeeded(el);
+}
+
+// selection helpers
+function clearSelection(){
+  if(selected){ selected.classList.remove('selected'); selected = null; renderProperties(null); }
+}
+function selectElement(el){
+  if(!el) return;
+  selected = el; el.classList.add('selected'); renderProperties(el);
+}
+function applyDefaultStyle(el){
+  const stroke = document.getElementById('prop-stroke-color').value || '#22c55e';
+  const strokeWidth = document.getElementById('prop-stroke-width').value || 2;
+  el.setAttribute('stroke', stroke);
+  el.setAttribute('stroke-width', strokeWidth);
+  el.setAttribute('fill', 'none');
+  el.style.cursor = 'move';
+  el.setAttribute('data-created', Date.now());
+  el.addEventListener('dblclick', ()=> { // quick select on double click
+    clearSelection(); selectElement(el);
+  });
+}
+
+// snap shapes to grid (based on sheet cells)
+function applySnapIfNeeded(el){
+  if(!snapToggle.checked) return;
+  const rectWrap = document.getElementById('sheet-wrap').getBoundingClientRect();
+  const cell = sheetTable.querySelector('td');
+  if(!cell) return;
+  const cw = cell.getBoundingClientRect().width;
+  const ch = cell.getBoundingClientRect().height;
+  function nearestOnGrid(px, py){
+    // compute relative to sheet and convert to svg coords
+    const xRel = px - rectWrap.left;
+    const yRel = py - rectWrap.top;
+    const col = Math.max(0, Math.floor(xRel / cw));
+    const row = Math.max(0, Math.floor(yRel / ch));
+    // center coordinates in screen
+    const sx = rectWrap.left + col*cw + cw/2;
+    const sy = rectWrap.top + row*ch + ch/2;
+    return {sx, sy};
+  }
+  if(el.tagName === 'line'){
+    // snap both ends to nearest grid points
+    const x1 = +el.getAttribute('x1'), y1 = +el.getAttribute('y1'), x2=+el.getAttribute('x2'), y2=+el.getAttribute('y2');
+    // convert svg coords to screen coords
+    const pt1 = svg.createSVGPoint(); pt1.x = x1; pt1.y = y1;
+    const pt2 = svg.createSVGPoint(); pt2.x = x2; pt2.y = y2;
+    const s1 = pt1.matrixTransform(svg.getScreenCTM());
+    const s2 = pt2.matrixTransform(svg.getScreenCTM());
+    const n1 = nearestOnGrid(s1.x, s1.y);
+    const n2 = nearestOnGrid(s2.x, s2.y);
+    const sv1 = screenToSvg(n1.sx, n1.sy);
+    const sv2 = screenToSvg(n2.sx, n2.sy);
+    el.setAttribute('x1', sv1.x); el.setAttribute('y1', sv1.y);
+    el.setAttribute('x2', sv2.x); el.setAttribute('y2', sv2.y);
+  } else if(el.tagName === 'rect'){
+    const x = +el.getAttribute('x'), y = +el.getAttribute('y'), w=+el.getAttribute('width'), h=+el.getAttribute('height');
+    // convert top-left to screen and snap
+    const pt = svg.createSVGPoint(); pt.x = x; pt.y = y;
+    const s = pt.matrixTransform(svg.getScreenCTM());
+    const n = nearestOnGrid(s.x, s.y);
+    const sv = screenToSvg(n.sx, n.sy);
+    el.setAttribute('x', sv.x); el.setAttribute('y', sv.y);
+  }
+}
+
+// properties panel
+const propStrokeColor = document.getElementById('prop-stroke-color');
+const propStrokeWidth = document.getElementById('prop-stroke-width');
+const propFill = document.getElementById('prop-fill');
+
+function renderProperties(el){
+  if(!el){
+    document.querySelectorAll('#prop-stroke-color,#prop-stroke-width,#prop-fill').forEach(i=> i.disabled=true);
+    return;
+  }
+  document.querySelectorAll('#prop-stroke-color,#prop-stroke-width,#prop-fill').forEach(i=> i.disabled=false);
+  propStrokeColor.value = rgbToHex(el.getAttribute('stroke') || '#22c55e');
+  propStrokeWidth.value = el.getAttribute('stroke-width') || 2;
+  propFill.value = hexOrTransparent(el.getAttribute('fill'));
+}
+
+propStrokeColor.addEventListener('input', ()=>{
+  if(selected) selected.setAttribute('stroke', propStrokeColor.value);
+});
+propStrokeWidth.addEventListener('input', ()=>{
+  if(selected) selected.setAttribute('stroke-width', propStrokeWidth.value);
+});
+propFill.addEventListener('input', ()=>{
+  if(selected) selected.setAttribute('fill', propFill.value === '#00000000' ? 'none' : propFill.value);
+});
+
+function rgbToHex(rgb){
+  if(!rgb) return '#22c55e';
+  if(rgb.startsWith('#')) return rgb;
+  // rgb(...) parse
+  const m = rgb.match(/rgba?\(([\d\s,]+)\)/);
+  if(!m) return '#22c55e';
+  const parts = m[1].split(',').map(s=>parseInt(s.trim()));
+  return '#'+parts.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join('');
+}
+function hexOrTransparent(val){
+  if(!val) return '#00000000';
+  if(val==='none') return '#00000000';
+  return val;
+}
+
+// selecting when clicking on shapes
+layersRoot.addEventListener('click', (e)=> {
+  if(activeTool === 'select'){
+    const shape = e.target;
+    if(shape === svg || shape.id === 'bg') return;
+    clearSelection();
+    selectElement(shape);
+  }
+});
+
+// delete key
+window.addEventListener('keydown', (e)=>{
+  if(e.key === 'Delete' || e.key === 'Backspace'){
+    if(selected){
+      selected.remove();
+      selected = null;
+      renderProperties(null);
+    }
+  }
+});
+
+// export svg
+document.getElementById('export-svg').addEventListener('click', ()=>{
+  // clone, remove UI-specific stuff, serialize
+  const clone = svg.cloneNode(true);
+  clone.removeAttribute('width'); clone.removeAttribute('height');
+  const svgStr = new XMLSerializer().serializeToString(clone);
+  const blob = new Blob([svgStr], {type:'image/svg+xml'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'workspace.svg'; a.click();
+  URL.revokeObjectURL(url);
+});
+
+// clear canvas
+document.getElementById('clear-canvas').addEventListener('click', ()=>{
+  if(confirm('Clear all shapes on all layers?')){
+    layers.forEach(L=> { while(L.group.firstChild) L.group.removeChild(L.group.firstChild); });
+    clearSelection();
+  }
+});
+
+// helpers
+function hexToRGBA(hex, alpha=1){
+  if(!hex) return `rgba(34,197,94,${alpha})`;
+  if(hex.startsWith('#')) hex = hex.slice(1);
+  if(hex.length===3) hex = hex.split('').map(c=>c+c).join('');
+  const r = parseInt(hex.slice(0,2),16), g=parseInt(hex.slice(2,4),16), b=parseInt(hex.slice(4,6),16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+// util: convert rgb string to hex (already above)
+
+// simple UI initial state
+document.querySelectorAll('.toolbtn').forEach(b=> {
+  b.addEventListener('mousedown', ()=> b.classList.add('pressed'));
+  b.addEventListener('mouseup', ()=> b.classList.remove('pressed'));
+});
+
+// basic selection styling: when shapes are added they are automatically selected; apply initial snapping
+const observer = new MutationObserver((mut)=>{
+  mut.forEach(m=>{
+    if(m.addedNodes) m.addedNodes.forEach(n=>{
+      if(n.nodeType===1 && (n.tagName==='line' || n.tagName==='rect')) applySnapIfNeeded(n);
+    });
+  });
+});
+observer.observe(layersRoot, {childList:true, subtree:true});
+
+// make SVG more visible on small screens
+window.addEventListener('resize', ()=> svg.setAttribute('viewBox', `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`));
+
+// small niceties: clicking on sheet can insert a marker in svg (optional)
+sheetTable.addEventListener('dblclick', (e)=>{
+  // create a small marker in the drawing area at the snapped cell center
+  const td = e.target.closest('td');
+  if(!td) return;
+  const rect = td.getBoundingClientRect();
+  const cx = rect.left + rect.width/2;
+  const cy = rect.top + rect.height/2;
+  // convert to svg coords
+  const svgP = screenToSvg(cx, cy);
+  const layer = layers[layers.length-1];
+  const circ = document.createElementNS('http://www.w3.org/2000/svg','rect');
+  circ.setAttribute('x', svgP.x-6); circ.setAttribute('y', svgP.y-6); circ.setAttribute('width',12); circ.setAttribute('height',12);
+  circ.setAttribute('fill', '#22c55e'); circ.setAttribute('stroke','none'); layer.group.appendChild(circ);
+});
+
+// done
+renderLayersPanel();
+updateZoomLabel();
+
+</script>
+</body>
+</html>
